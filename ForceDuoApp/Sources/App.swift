@@ -306,8 +306,8 @@ struct AppRow: View {
                     Tag(text: Text(verbatim: "SDK \(app.sdk)"), tint: .secondary)
                     Tag(text: Text(status.label), tint: status.tint)
                     if !app.storeSigned { Tag(text: Text("Sideload"), tint: .purple) }
-                    if wanted && app.sdk < catalog.target { Tag(text: Text(verbatim: "→ \(catalog.target)"), tint: .green) }
-                    if !wanted && (status == .forced || status == .revertPending) { Tag(text: Text("→ original"), tint: .red) }
+                    if wanted && app.sdk != catalog.target { Tag(text: Text(verbatim: "→ \(catalog.target)"), tint: .green) }
+                    if !wanted && (status == .forced || status == .revertPending || (status == .drifted && app.sdk > catalog.target)) { Tag(text: Text("→ original"), tint: .red) }
                 }
             }
             Spacer(minLength: 8)

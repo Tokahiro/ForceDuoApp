@@ -208,6 +208,9 @@ final class AppCatalog {
         if original(of: app) != nil || forced.contains(app.id) {
             if app.sdk == target { return forced.contains(app.id) ? .forced : .revertPending }
             if app.sdk < target { return forced.contains(app.id) ? .drifted : .legacy }
+            // Above the chosen target: only meaningful if we forced it there and the target was
+            // lowered under it afterwards. Such an app still needs a re-apply or a revert.
+            if forced.contains(app.id) { return .drifted }
             return .native
         }
         return app.sdk >= target ? .native : .legacy
@@ -272,6 +275,16 @@ final class AppCatalog {
                 changes[app.id] = record.sdk
             } else if !wanted, app.sdk == target, forced.contains(app.id), original(of: app) == nil {
                 changes[app.id] = .legacyFallback     // switched on by us, original never recorded
+            } else if app.sdk > target, forced.contains(app.id) {
+                // Forced above the chosen target (the target was lowered under it afterwards):
+                // on → down to the target, off → back to the true original.
+                if wanted {
+                    changes[app.id] = target
+                } else if let record = original(of: app), record.sdk < app.sdk {
+                    changes[app.id] = record.sdk
+                } else {
+                    changes[app.id] = .legacyFallback
+                }
             }
         }
         return changes
