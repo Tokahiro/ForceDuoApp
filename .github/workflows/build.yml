@@ -1,0 +1,62 @@
+name: Build (unsigned)
+
+on:
+  push:
+    branches: ["smith/**"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select latest Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Toolchain info
+        run: |
+          xcodebuild -version
+          echo "--- installed iOS SDKs ---"
+          xcodebuild -showsdks | grep -i ios || true
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate project
+        working-directory: ForceDuoApp
+        run: xcodegen generate
+
+      - name: Build unsigned archive
+        working-directory: ForceDuoApp
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project ForceDuo.xcodeproj \
+            -scheme ForceDuo \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/ForceDuo.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM=""
+
+      - name: Package unsigned IPA
+        run: |
+          APP=$(find "$RUNNER_TEMP/ForceDuo.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' | head -1)
+          if [ -z "$APP" ]; then echo "No .app in archive"; exit 1; fi
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/Payload/"
+          (cd "$RUNNER_TEMP" && zip -qry ForceDuo-unsigned.ipa Payload)
+          ls -lh "$RUNNER_TEMP/ForceDuo-unsigned.ipa"
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: ForceDuo-unsigned
+          path: ${{ runner.temp }}/ForceDuo-unsigned.ipa
+          if-no-files-found: error
