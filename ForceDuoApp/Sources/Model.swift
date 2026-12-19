@@ -3,7 +3,14 @@ import Observation
 
 struct SDKVersion: Comparable, Hashable, Codable, CustomStringConvertible {
     var major: Int, minor: Int, patch: Int
+    /// Default target, and the one older installs keep when no choice was saved.
     static let target = SDKVersion(major: 27, minor: 1, patch: 0)
+    /// The SDK versions the user can force apps to. The first one is the default.
+    static let availableTargets = [
+        SDKVersion(major: 27, minor: 1, patch: 0),
+        SDKVersion(major: 27, minor: 2, patch: 0),
+        SDKVersion(major: 27, minor: 3, patch: 0),
+    ]
     /// Written when an app has to go back to the legacy interface but its real SDK is unknown.
     static let legacyFallback = SDKVersion(major: 26, minor: 0, patch: 0)
 
@@ -90,6 +97,8 @@ enum AppStatus {
 private struct SavedState: Codable {
     var forced: [String]
     var originals: [String: OriginalSDK]
+    /// The forced-SDK target the user chose. Absent in states written before the target was selectable.
+    var target: SDKVersion?
 }
 
 private enum StateStore {
@@ -122,7 +131,7 @@ private enum StateStore {
 
     static func load() -> SavedState {
         let defaults = UserDefaults.standard
-        var state = SavedState(forced: [], originals: [:])
+        var state = SavedState(forced: [], originals: [:], target: nil)
         var hadDefaults = false
         if let data = defaults.data(forKey: "state.v2"), let saved = try? JSONDecoder().decode(SavedState.self, from: data) {
             state = saved
@@ -140,6 +149,7 @@ private enum StateStore {
             // Originals are never lost by merging; the on/off list of a fresh install comes from the keychain.
             for (id, original) in kept.originals where state.originals[id] == nil { state.originals[id] = original }
             if !hadDefaults { state.forced = kept.forced }
+            if state.target == nil { state.target = kept.target }
         }
         return state
     }
@@ -163,6 +173,8 @@ final class AppCatalog {
     var engineLog = ""
     var icons: [String: UIImage] = [:]
 
+    /// The SDK apps are forced to. Chosen by the user, kept across launches.
+    private(set) var target: SDKVersion
     /// What the user wants enabled (UI toggles).
     var selection: Set<String> = []
     /// Apps the user has switched on, as persisted after a successful apply.
@@ -176,7 +188,15 @@ final class AppCatalog {
         let state = StateStore.load()
         forced = Set(state.forced)
         originals = state.originals
+        target = state.target ?? .target
         selection = forced
+    }
+
+    /// Change the SDK that apps are forced to. Statuses and pending changes recompute from it.
+    func setTarget(_ newValue: SDKVersion) {
+        guard newValue != target else { return }
+        target = newValue
+        persist()
     }
 
     private func original(of app: InstalledApp) -> OriginalSDK? {
@@ -186,11 +206,11 @@ final class AppCatalog {
 
     func status(of app: InstalledApp) -> AppStatus {
         if original(of: app) != nil || forced.contains(app.id) {
-            if app.sdk == .target { return forced.contains(app.id) ? .forced : .revertPending }
-            if app.sdk < .target { return forced.contains(app.id) ? .drifted : .legacy }
+            if app.sdk == target { return forced.contains(app.id) ? .forced : .revertPending }
+            if app.sdk < target { return forced.contains(app.id) ? .drifted : .legacy }
             return .native
         }
-        return app.sdk >= .target ? .native : .legacy
+        return app.sdk >= target ? .native : .legacy
     }
 
     func canToggle(_ app: InstalledApp) -> Bool {
@@ -200,12 +220,12 @@ final class AppCatalog {
     /// An app that sits exactly on the forced SDK with no record of ours: either really built with
     /// it, or forced by a copy of Force Duo whose data is gone. Only the user can tell.
     func canMarkLegacy(_ app: InstalledApp) -> Bool {
-        app.sdk == .target && original(of: app) == nil && !forced.contains(app.id)
+        app.sdk == target && original(of: app) == nil && !forced.contains(app.id)
     }
 
     /// True for an app the user marked by hand and that has not been written back yet.
     func canUnmarkLegacy(_ app: InstalledApp) -> Bool {
-        app.sdk == .target && original(of: app)?.guessed == true && !forced.contains(app.id)
+        app.sdk == target && original(of: app)?.guessed == true && !forced.contains(app.id)
     }
 
     var unknownTargetApps: [InstalledApp] { apps.filter(canMarkLegacy) }
@@ -246,11 +266,11 @@ final class AppCatalog {
         var changes: [String: SDKVersion] = [:]
         for app in apps {
             let wanted = selection.contains(app.id)
-            if wanted, app.sdk < .target {
-                changes[app.id] = .target
-            } else if !wanted, app.sdk == .target, let record = original(of: app), record.sdk < .target {
+            if wanted, app.sdk < target {
+                changes[app.id] = target
+            } else if !wanted, app.sdk == target, let record = original(of: app), record.sdk < target {
                 changes[app.id] = record.sdk
-            } else if !wanted, app.sdk == .target, forced.contains(app.id), original(of: app) == nil {
+            } else if !wanted, app.sdk == target, forced.contains(app.id), original(of: app) == nil {
                 changes[app.id] = .legacyFallback     // switched on by us, original never recorded
             }
         }
@@ -305,17 +325,19 @@ final class AppCatalog {
             if !record.matches(app) {
                 // Updated or reinstalled: the record was rebuilt from the new binary.
                 originals[id] = nil
-                if app.sdk >= .target { forced.remove(id); selection.remove(id) }
+                if app.sdk >= target { forced.remove(id); selection.remove(id) }
             } else if record.container.isEmpty {
                 originals[id]?.container = app.container
             }
         }
         forced = forced.filter { byID[$0] != nil }
-        for app in apps where app.sdk < .target {
+        for app in apps where app.sdk < target {
             // A legacy value on disk is the truth for this install.
-            if forced.contains(app.id) || (originals[app.id] != nil && originals[app.id]?.guessed == false) {
-                originals[app.id] = OriginalSDK(sdk: app.sdk, container: app.container, guessed: false)
-            }
+            guard forced.contains(app.id) || (originals[app.id] != nil && originals[app.id]?.guessed == false) else { continue }
+            // But never raise a real original we already hold: after the target is changed, an app
+            // can sit on a previously forced (higher) SDK that is not its true legacy SDK.
+            if let existing = original(of: app), !existing.guessed, existing.sdk <= app.sdk { continue }
+            originals[app.id] = OriginalSDK(sdk: app.sdk, container: app.container, guessed: false)
         }
         selection = selection.filter { byID[$0] != nil }
         persist()
@@ -324,7 +346,7 @@ final class AppCatalog {
     /// Apps on the forced SDK that we hold no record for (state lost by an older version or a
     /// reinstall): the backups taken before each write still know what they were.
     private func recoverFromBackups() async {
-        let unknown = apps.filter { $0.sdk == .target && original(of: $0) == nil }
+        let unknown = apps.filter { $0.sdk == target && original(of: $0) == nil }
         guard !unknown.isEmpty else { return }
         let containers = Dictionary(uniqueKeysWithValues: unknown.map { ($0.id, $0.container) })
         let signature = FDEngine.shared.backupSignature() + "|" + containers.keys.sorted().joined(separator: ",")
@@ -335,7 +357,7 @@ final class AppCatalog {
         for app in unknown {
             guard let triple = found[app.id], triple.count == 3 else { continue }
             let sdk = SDKVersion(major: triple[0].intValue, minor: triple[1].intValue, patch: triple[2].intValue)
-            guard sdk < .target else { continue }
+            guard sdk < target else { continue }
             originals[app.id] = OriginalSDK(sdk: sdk, container: app.container, guessed: false)
             forced.insert(app.id)       // it is on the forced SDK right now
             selection.insert(app.id)
@@ -353,7 +375,7 @@ final class AppCatalog {
         applying = true
         defer { applying = false }
         // Record originals before the first force.
-        for app in apps where changes[app.id] == .target && original(of: app) == nil {
+        for app in apps where changes[app.id] == target && original(of: app) == nil {
             originals[app.id] = OriginalSDK(sdk: app.sdk, container: app.container, guessed: false)
         }
         persist()
@@ -366,8 +388,8 @@ final class AppCatalog {
         case .success(let summary):
             // The originals stay: lsd can write its own copy over the cache before the restart,
             // and the revert (or the force) then has to be applied again.
-            for (id, version) in changes where version != .target { forced.remove(id) }
-            for (id, version) in changes where version == .target { forced.insert(id) }
+            for (id, version) in changes where version != target { forced.remove(id) }
+            for (id, version) in changes where version == target { forced.insert(id) }
             persist()
             // Make lsd load the written cache right away; only SpringBoard is left to restart.
             await reloadLaunchServices()
@@ -405,6 +427,6 @@ final class AppCatalog {
     }
 
     private func persist() {
-        StateStore.save(SavedState(forced: forced.sorted(), originals: originals))
+        StateStore.save(SavedState(forced: forced.sorted(), originals: originals, target: target))
     }
 }

@@ -137,7 +137,11 @@ struct Sidebar: View {
             Section("Device") {
                 LabeledContent("Model", value: FDEngine.deviceModel())
                 LabeledContent("iOS", value: UIDevice.current.systemVersion)
-                LabeledContent("Target SDK", value: SDKVersion.target.description)
+                Picker("Target SDK", selection: Binding(get: { catalog.target }, set: { catalog.setTarget($0) })) {
+                    ForEach(SDKVersion.availableTargets, id: \.self) { version in
+                        Text(verbatim: version.description).tag(version)
+                    }
+                }
                 NavigationLink("Report for the developer") { LogView() }
                 NavigationLink("Apply without restarting") {
                     ScrollView { LiveApplySection().padding() }.navigationTitle("Without restarting")
@@ -176,7 +180,7 @@ struct HeaderCard: View {
                     .foregroundStyle(.tint)
                 VStack(alignment: .leading) {
                     Text("The iOS 27 look for every app").font(.headline)
-                    Text("Force SDK \(SDKVersion.target.description) for apps built with an older one").font(.caption).foregroundStyle(.secondary)
+                    Text("Force SDK \(catalog.target.description) for apps built with an older one").font(.caption).foregroundStyle(.secondary)
                 }
             }
             HStack(spacing: 8) {
@@ -243,7 +247,7 @@ struct AppListView: View {
                         AppRow(app: app)
                     }
                 } footer: {
-                    Text("Turn an app on to force SDK \(SDKVersion.target.description). Turn a forced app off to restore its original SDK. Touch and hold an app that is stuck on SDK \(SDKVersion.target.description) to send it back to the legacy SDK.")
+                    Text("Turn an app on to force SDK \(catalog.target.description). Turn a forced app off to restore its original SDK. Touch and hold an app that is stuck on SDK \(catalog.target.description) to send it back to the legacy SDK.")
                 }
             }
         }
@@ -257,7 +261,7 @@ struct AppListView: View {
                     Button("Select all legacy apps", systemImage: "checklist") { catalog.selectAllLegacy() }
                     Button("Deselect all", systemImage: "xmark.circle") { catalog.deselectAll() }
                     if !catalog.unknownTargetApps.isEmpty {
-                        Button("Revert apps stuck on SDK \(SDKVersion.target.description)…", systemImage: "clock.arrow.circlepath") { confirmStuck = true }
+                        Button("Revert apps stuck on SDK \(catalog.target.description)…", systemImage: "clock.arrow.circlepath") { confirmStuck = true }
                     }
                     Divider()
                     Button("Reload", systemImage: "arrow.clockwise") { Task { await catalog.reload() } }
@@ -277,7 +281,7 @@ struct AppListView: View {
         } message: {
             Text("A backup is kept inside Force Duo first. Afterwards only the Home Screen is restarted (respring), not the phone.")
         }
-        .confirmationDialog("Revert apps stuck on SDK \(SDKVersion.target.description)?", isPresented: $confirmStuck, titleVisibility: .visible) {
+        .confirmationDialog("Revert apps stuck on SDK \(catalog.target.description)?", isPresented: $confirmStuck, titleVisibility: .visible) {
             Button("Mark \(catalog.unknownTargetApps.count) apps as legacy") { catalog.markLegacy(catalog.unknownTargetApps) }
         } message: {
             Text("Force Duo has no record of these apps, so it cannot tell a forced app from one really built with this SDK. They will be set to SDK \(SDKVersion.legacyFallback.description) on the next Apply. To do this for one app only, touch and hold it in the list.")
@@ -302,7 +306,7 @@ struct AppRow: View {
                     Tag(text: Text(verbatim: "SDK \(app.sdk)"), tint: .secondary)
                     Tag(text: Text(status.label), tint: status.tint)
                     if !app.storeSigned { Tag(text: Text("Sideload"), tint: .purple) }
-                    if wanted && app.sdk < .target { Tag(text: Text(verbatim: "→ \(SDKVersion.target)"), tint: .green) }
+                    if wanted && app.sdk < catalog.target { Tag(text: Text(verbatim: "→ \(catalog.target)"), tint: .green) }
                     if !wanted && (status == .forced || status == .revertPending) { Tag(text: Text("→ original"), tint: .red) }
                 }
             }
@@ -322,7 +326,7 @@ struct AppRow: View {
                 Button("Revert to legacy SDK", systemImage: "clock.arrow.circlepath") { catalog.markLegacy([app]) }
             }
             if catalog.canUnmarkLegacy(app) {
-                Button("Keep SDK \(SDKVersion.target.description)", systemImage: "checkmark.seal") { catalog.unmarkLegacy(app) }
+                Button("Keep SDK \(catalog.target.description)", systemImage: "checkmark.seal") { catalog.unmarkLegacy(app) }
             }
         }
     }
