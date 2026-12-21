@@ -7,6 +7,12 @@ Force iPhone Duo's application use latest SDK to adaptive and supports iPhone Du
 > **Version 2.0** added [hotd0g](#credit) (sandbox escape for iOS 15.0 – 27.3), so Force Duo now works on **iOS 27.3 beta 2 and later, up to 27.3 RC and 27.3 final**.
 > worse_query (patched in 27.3 beta 2) is kept as a fallback for older builds.
 
+# This fork
+The app is by the upstream author, [34306/ForceDuoApp](https://github.com/34306/ForceDuoApp) — the core work is theirs. This fork only adds two things:
+
+- **Pick the target SDK.** Choose 27.1, 27.2 or 27.3 in the sidebar. That version is the one written when you force an app. The default stays 27.1, and only apps below 27.1 count as legacy.
+- **Build on GitHub Actions.** A workflow builds the unsigned `.ipa` on a standard macOS runner with Apple's official SDK (no iOS 27 SDK or special runner needed) and uploads it as an artifact, or to a Release on a `v*` tag. After the build it bumps the binary's SDK version to 27.1 with `vtool`, so the app registers as a modern-SDK build and gets the iPhone Duo layout — the same `vtool` method other sideloaded Duo builds use.
+
 # Install
 Download `ForceDuo-2.1-unsigned.ipa` from Releases and sign it with Sideloadly, AltStore, SideStore or any other tool.
 - iCloud Drive is **not** required: hotd0g forges its request from an iCloud Drive item when there is one. If there is none, or siriactionsd refuses it, Force Duo switches to a hidden file in its own Documents folder automatically.
